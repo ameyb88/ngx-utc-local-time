@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ngx-utc-local-time — Demo</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        padding: 24px;
+        max-width: 780px;
+        margin: auto;
+      }
+      h1 {
+        margin-bottom: 0.25rem;
+      }
+      .card {
+        border: 1px solid #ddd;
+        border-radius: 12px;
+        padding: 16px;
+        margin: 16px 0;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin: 8px 0 4px;
+      }
+      input {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid #ccc;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      code {
+        background: #f6f8fa;
+        padding: 2px 6px;
+        border-radius: 6px;
+      }
+      .muted {
+        color: #666;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>ngx-utc-local-time — Interactive Demo</h1>
+    <p class="muted">Your zone: <code id="zone"></code></p>
+
+    <div class="card">
+      <h2>UTC → Local</h2>
+      <label>UTC ISO</label>
+      <input id="utcInput" placeholder="e.g. 2025-09-24T18:00:00Z" />
+      <p>Local result: <strong id="localOut">—</strong></p>
+      <p>Date-only in zone: <code id="localDate">—</code></p>
+      <p>Time-only in zone: <code id="localTime">—</code></p>
+    </div>
+
+    <div class="card">
+      <h2>Local → UTC</h2>
+      <div class="row">
+        <div>
+          <label>Local Date (yyyy-mm-dd)</label>
+          <input id="ldate" placeholder="2025-09-24" />
+        </div>
+        <div>
+          <label>Local Time (HH:mm[:ss])</label>
+          <input id="ltime" placeholder="11:00" />
+        </div>
+      </div>
+      <p>UTC ISO: <strong id="utcOut">—</strong></p>
+    </div>
+
+    <script>
+      function getUserTimeZone() {
+        try {
+          return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        } catch {
+          return "UTC";
+        }
+      }
+      function formatLocal(input, opts = {}) {
+        const d = input instanceof Date ? new Date(input) : new Date(input);
+        const locale = opts.locale || undefined;
+        const timeZone = opts.timeZone || getUserTimeZone();
+        return new Intl.DateTimeFormat(locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone,
+        }).format(d);
+      }
+      function toISODateInZone(instant, timeZone) {
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(instant);
+      }
+      function fromUtc(utcIso, opts = {}) {
+        const zone = opts.timeZone || getUserTimeZone();
+        const d = new Date(utcIso);
+        const timeFmt = new Intl.DateTimeFormat(undefined, {
+          timeStyle: "short",
+          timeZone: zone,
+        });
+        return {
+          formatted: formatLocal(d, { timeZone: zone }),
+          date: toISODateInZone(d, zone),
+          time: timeFmt.format(d),
+          zone,
+          dateObject: d,
+        };
+      }
+      function tzOffsetAt(epochMs, timeZone) {
+        const dtf = new Intl.DateTimeFormat("en-US", {
+          timeZone,
+          hour12: false,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        });
+        const parts = dtf.formatToParts(new Date(epochMs)).reduce((acc, p) => {
+          if (p.type !== "literal") acc[p.type] = p.value;
+          return acc;
+        }, {});
+        const yyyy = +parts.year,
+          MM = +parts.month,
+          dd = +parts.day,
+          hh = +parts.hour,
+          mm = +parts.minute,
+          ss = +parts.second;
+        const utc = Date.UTC(yyyy, MM - 1, dd, hh, mm, ss);
+        return -(utc - epochMs) / 60000;
+      }
+      function toUtc(local, opts = {}) {
+        const zone = opts.timeZone || getUserTimeZone();
+        if (zone === getUserTimeZone()) {
+          const d =
+            local instanceof Date
+              ? new Date(local)
+              : new Date(`${local.date}T${local.time || "00:00"}`);
+          if (Number.isNaN(d.getTime()))
+            throw new Error("Invalid local date/time");
+          return d.toISOString();
+        }
+        const guess = new Date(
+          local instanceof Date
+            ? local
+            : `${local.date}T${local.time || "00:00"}`
+        );
+        let ts = guess.getTime();
+        for (let i = 0; i < 3; i++) {
+          const off = tzOffsetAt(ts, zone);
+          const corrected = new Date(ts - off * 60000).getTime();
+          if (Math.abs(corrected - ts) < 1) break;
+          ts = corrected;
+        }
+        return new Date(ts).toISOString();
+      }
+
+      const zoneEl = document.getElementById("zone");
+      zoneEl.textContent = getUserTimeZone();
+
+      document.getElementById("utcInput").addEventListener("input", (e) => {
+        const v = e.target.value.trim();
+        if (!v) {
+          document.getElementById("localOut").textContent = "—";
+          return;
+        }
+        try {
+          const r = fromUtc(v);
+          document.getElementById("localOut").textContent = r.formatted;
+          document.getElementById("localDate").textContent = r.date;
+          document.getElementById("localTime").textContent = r.time;
+        } catch (err) {
+          document.getElementById("localOut").textContent = String(err);
+        }
+      });
+
+      const ldate = document.getElementById("ldate");
+      const ltime = document.getElementById("ltime");
+      function updateLocal() {
+        const d = ldate.value.trim();
+        const t = ltime.value.trim();
+        if (!d) {
+          document.getElementById("utcOut").textContent = "—";
+          return;
+        }
+        try {
+          const iso = toUtc({ date: d, time: t || "00:00" });
+          document.getElementById("utcOut").textContent = iso;
+        } catch (err) {
+          document.getElementById("utcOut").textContent = String(err);
+        }
+      }
+      ldate.addEventListener("input", updateLocal);
+      ltime.addEventListener("input", updateLocal);
+    </script>
+  </body>
+</html>
